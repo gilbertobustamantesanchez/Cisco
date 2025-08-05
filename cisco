@@ -1,0 +1,110 @@
+import streamlit as st
+import pandas as pd
+import altair as alt
+import io
+
+st.set_page_config(page_title="Dashboard Cisco & Broadcom", layout="wide")
+st.title("📊 Dashboard Cisco & Broadcom 🚀")
+st.markdown("Este dashboard descarga y muestra datos en tiempo real. :balloon:")
+
+# Función para descargar y cachear datos
+@st.cache_data
+def descargar_y_cargar():
+    url = "https://dashboard-test.fox-arg.com/ciscobroadcom/records.html"
+    tablas = pd.read_html(url)
+    return tablas[0]
+
+# Función para convertir a Excel
+@st.cache_data
+def convertir_excel(df):
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False)
+    return output.getvalue()
+
+# Cargar datos
+df = descargar_y_cargar()
+
+# -------- FILTROS --------
+# Filtro por CellName
+celdas = st.multiselect("🔍 Filtrar por CellName:", df["CellName"].dropna().unique())
+if celdas:
+    df = df[df["CellName"].isin(celdas)]
+
+# Detectar modelo en Systems1S
+modelos = ["F78", "E08", "F74", "E04", "E16", "T32", "T48", "T96", "R16", "V48", "V24", "V96", "R50"]
+
+def detectar_modelo(codigo):
+    if pd.isna(codigo):
+        return "Otro"
+    for m in modelos:
+        if m in codigo:
+            return m
+    return "Otro"
+
+df["Modelo"] = df["Systems1S"].apply(detectar_modelo)
+
+# Filtro por modelo
+modelos_seleccionados = st.multiselect("📦 Filtrar por Modelo:", options=modelos, default=modelos)
+df_filtrado = df[df["Modelo"].isin(modelos_seleccionados)]
+
+# También aplica filtro por CellName si ya se seleccionó
+if celdas:
+    df_filtrado = df_filtrado[df_filtrado["CellName"].isin(celdas)]
+
+# -------- KPIs --------
+st.subheader("🔢 Resumen Rápido")
+col1, col2, col3 = st.columns(3)
+col1.metric("Total de registros", len(df_filtrado))
+col2.metric("Modelos únicos", df_filtrado['Modelo'].nunique())
+col3.metric("Promedio ciclo", round(df_filtrado["Cycle time"].mean(), 2) if not df_filtrado.empty else 0)
+
+# -------- TABLA --------
+#st.markdown("### 🧾 Registros filtrados")
+#st.dataframe(
+#    df_filtrado.style.background_gradient(subset=["Cycle time"], cmap="Oranges"),
+#    use_container_width=True
+#)
+st.dataframe(df_filtrado, use_container_width=True)
+
+
+# -------- EXPORTAR --------
+col1, col2 = st.columns(2)
+with col1:
+    st.download_button(
+        label="📥 Exportar a Excel",
+        data=convertir_excel(df_filtrado),
+        file_name="registros_filtrados.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+with col2:
+    st.download_button(
+        label="📄 Exportar a CSV",
+        data=df_filtrado.to_csv(index=False),
+        file_name="registros_filtrados.csv",
+        mime="text/csv"
+    )
+
+# -------- GRÁFICO --------
+if not df_filtrado.empty:
+    ciclo_promedio_modelo = df_filtrado.groupby("Modelo")["Cycle time"].mean().reset_index()
+    chart_modelo = alt.Chart(ciclo_promedio_modelo).mark_bar().encode(
+        x=alt.X("Modelo", sort=None),
+        y="Cycle time",
+        tooltip=["Modelo", "Cycle time"]
+    ).properties(title="⏱️ Tiempo de Ciclo Promedio por Modelo")
+    st.altair_chart(chart_modelo, use_container_width=True)
+else:
+    st.info("No hay datos para mostrar con los filtros aplicados.")
+
+# -------- FILTROS ACTIVOS --------
+with st.expander("📌 Filtros aplicados", expanded=False):
+    st.write(f"**CellName(s)**: {', '.join(celdas) if celdas else 'Todos'}")
+    st.write(f"**Modelo(s)**: {', '.join(modelos_seleccionados) if modelos_seleccionados else 'Todos'}")
+
+# -------- RECARGAR --------
+if st.button("🔄 Recargar datos"):
+    st.cache_data.clear()
+    st.rerun()
+
